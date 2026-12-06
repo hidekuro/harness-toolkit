@@ -401,6 +401,83 @@ class ApplyTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.box.data, "words.json")))
 
 
+class AddTest(unittest.TestCase):
+    def setUp(self):
+        self.box = Sandbox()
+        self.addCleanup(self.box.cleanup)
+        self.box.fake("mkr", [["org", '{"name": "acme-monitor"}', 0]])
+
+    def set_up_words(self):
+        self.box.run("collect")
+        drop = os.path.join(self.box.root, "drop.json")
+        with open(drop, "w") as f:
+            json.dump([{"word": "monitor", "reason": "general-term"}], f)
+        self.box.run("apply", "--drop-file", drop)
+        return self.box.load("words.json")
+
+    def test_adds_words_without_changing_collected_at(self):
+        before = self.set_up_words()
+        result = self.box.run("add", "--kind", "domain", "intra.acme-corp.example", "wiki.acme-corp.example")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        words = self.box.load("words.json")
+        self.assertEqual(
+            words["words"],
+            before["words"]
+            + [{"word": "intra.acme-corp.example", "kind": "domain"}, {"word": "wiki.acme-corp.example", "kind": "domain"}],
+        )
+        self.assertEqual(words["dropped"], before["dropped"])
+        self.assertEqual(words["collected_at"], before["collected_at"])
+        self.assertIn("added to words: 2", result.stdout)
+        self.assertNotIn("acme", result.stdout + result.stderr)
+
+    def test_skips_words_already_in_words(self):
+        before = self.set_up_words()
+        result = self.box.run("add", "--kind", "manual", "ACME-Monitor", "codename-x", "Codename-X")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        words = self.box.load("words.json")
+        self.assertEqual(words["words"], before["words"] + [{"word": "codename-x", "kind": "manual"}])
+        self.assertIn("added to words: 1", result.stdout)
+        self.assertIn("already in words: 2", result.stdout)
+
+    def test_takes_word_out_of_dropped(self):
+        self.set_up_words()
+        result = self.box.run("add", "--kind", "manual", "Monitor")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        words = self.box.load("words.json")
+        self.assertIn({"word": "Monitor", "kind": "manual"}, words["words"])
+        self.assertEqual(words["dropped"], [])
+        self.assertIn("taken out of dropped: 1", result.stdout)
+
+    def test_added_words_survive_collecting_again(self):
+        self.set_up_words()
+        self.box.run("add", "--kind", "manual", "codename-x")
+        self.box.run("collect")
+        known = {w["word"]: w["known"] for w in self.box.load("candidates.json")["words"]}
+        self.assertNotIn("codename-x", known)
+        self.box.run("apply")
+        self.assertIn({"word": "codename-x", "kind": "manual"}, self.box.load("words.json")["words"])
+
+    def test_rejects_unknown_kind(self):
+        before = self.set_up_words()
+        result = self.box.run("add", "--kind", "codename", "codename-x")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.box.load("words.json"), before)
+
+    def test_rejects_short_words_without_writing(self):
+        before = self.set_up_words()
+        result = self.box.run("add", "--kind", "manual", "codename-x", "abc")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("1 words are shorter than 4 characters", result.stderr)
+        self.assertNotIn("abc", result.stderr)
+        self.assertEqual(self.box.load("words.json"), before)
+
+    def test_fails_without_words_json(self):
+        result = self.box.run("add", "--kind", "manual", "codename-x")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Set up leak-guard first", result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.box.data, "words.json")))
+
+
 class ReposTest(unittest.TestCase):
     def setUp(self):
         box = self.box = Sandbox()

@@ -8,6 +8,7 @@ macOS に付属の python3 で動かすので、Python 3.9 の標準ライブラ
 - collect: 語の候補を集めて candidates.json に書く
 - apply: candidates.json の新しい語を words.json に足す。--drop-file で渡した語は dropped に入れる
 - drop: 渡した語を words.json の dropped に入れる
+- add: 引数で渡した語を words.json の words に足す。dropped にある語は、dropped から出して words に入れる
 - repos: ~/.claude/projects/ からリポジトリを集め、振り分けの案を repo-candidates.json に書く
 - apply-repos: repo-candidates.json の振り分けを repos.json に書く
 - target: 1 つのリポジトリを repos.json の check か skip に入れる
@@ -38,6 +39,7 @@ KINDS = (
     "marketplace",
     "mcp-server",
     "domain",
+    "manual",
 )
 
 # 3 文字以下の語は、関係のない箇所に当たりやすいので候補から除く
@@ -725,6 +727,53 @@ def cmd_drop(args):
     return 0
 
 
+def cmd_add(args):
+    """引数で渡した語を、渡した種類で words.json の words に足す。
+
+    集め先にない語 (社内のドメインなど) を、本人が手で足すときに使う。
+    本人が検査すると決めて足す語なので、以前 dropped に入れた語でも、dropped から出して words に入れる。
+    手で足した日は集め直した日ではないので、collected_at は変えない。
+    """
+    directory = ensure_data_dir()
+    if not os.path.exists(os.path.join(directory, "words.json")):
+        print("leak-guard: words.json does not exist. Set up leak-guard first.", file=sys.stderr)
+        return 2
+    words = [w.strip() for w in args.words]
+    too_short = [w for w in words if len(w) < MIN_LENGTH]
+    if too_short:
+        print(
+            "leak-guard: {} words are shorter than {} characters and cannot be checked. Nothing was written.".format(
+                len(too_short), MIN_LENGTH
+            ),
+            file=sys.stderr,
+        )
+        return 2
+
+    words_doc = load_words_doc(directory)
+    existing = {w["word"].lower() for w in words_doc["words"]}
+    added = 0
+    already = 0
+    restored = 0
+    for word in words:
+        key = word.lower()
+        if key in existing:
+            already += 1
+            continue
+        kept = [d for d in words_doc["dropped"] if d["word"].lower() != key]
+        if len(kept) != len(words_doc["dropped"]):
+            words_doc["dropped"] = kept
+            restored += 1
+        words_doc["words"].append({"word": word, "kind": args.kind})
+        existing.add(key)
+        added += 1
+    write_json(os.path.join(directory, "words.json"), words_doc)
+    print("added to words: {}".format(added))
+    print("already in words: {}".format(already))
+    print("taken out of dropped: {}".format(restored))
+    print("words: {}, dropped: {}".format(len(words_doc["words"]), len(words_doc["dropped"])))
+    return 0
+
+
 def repo_id(path):
     """リポジトリを見分ける値と、リポジトリのルートを返す。git のリポジトリでなければ (None, None) を返す。
 
@@ -855,6 +904,11 @@ def main(argv=None):
     drop_parser = sub.add_parser("drop", help="move words to dropped in words.json")
     drop_parser.add_argument("file", help='JSON list of {"word": ..., "reason": ...}')
     drop_parser.set_defaults(func=cmd_drop)
+
+    add_parser = sub.add_parser("add", help="add words to words.json by hand")
+    add_parser.add_argument("--kind", required=True, choices=KINDS, help="kind of the words")
+    add_parser.add_argument("words", nargs="+", help="words to add")
+    add_parser.set_defaults(func=cmd_add)
 
     sub.add_parser("repos", help="propose repository decisions into repo-candidates.json").set_defaults(func=cmd_repos)
     sub.add_parser("apply-repos", help="write repo-candidates.json decisions to repos.json").set_defaults(func=cmd_apply_repos)
