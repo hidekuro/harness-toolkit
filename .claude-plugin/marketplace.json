@@ -1,0 +1,16 @@
+{
+  "name": "hidekuro",
+  "owner": {
+    "name": "hidekuro"
+  },
+  "metadata": {
+    "description": "hidekuro が作った Claude Code のプラグイン"
+  },
+  "plugins": [
+    {
+      "name": "harness-toolkit",
+      "source": "./",
+      "description": "エンジニア同士でハーネス (AI エージェント向けの規則・スキル・hook) を持ち寄り、互いのものを良くしていくための道具。他の人のハーネスから良い点を選んで取り込む、自分のハーネスを安全に書き出す、会社関連の語が公開のリポジトリに漏れないかを検査する、の 3 つのスキルを含む。"
+    }
+  ]
+}
